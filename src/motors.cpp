@@ -9,6 +9,26 @@ constexpr int LEFT_B = 33;
 constexpr int RIGHT_A = 27;
 constexpr int RIGHT_B = 26;
 
+namespace {
+
+    void setMotor(int pinA, int pinB, int command) {
+        int speed = abs(constrain(command, -255, 255));
+
+        if (command > 0) {
+            analogWrite(pinB, 0);
+            analogWrite(pinA, speed);
+        }
+        else if (command < 0) {
+            analogWrite(pinA, 0);
+            analogWrite(pinB, speed);
+        }
+        else {
+            analogWrite(pinA, 0);
+            analogWrite(pinB, 0);
+        }
+    }
+}
+
 namespace Motors {
 
     void begin() {
@@ -17,45 +37,15 @@ namespace Motors {
         pinMode(RIGHT_A, OUTPUT);
         pinMode(RIGHT_B, OUTPUT);
 
-        digitalWrite(LEFT_A, LOW);
-        digitalWrite(LEFT_B, LOW);
-        digitalWrite(RIGHT_A, LOW);
-        digitalWrite(RIGHT_B, LOW);
+        stop();
     }
 
-    void drive(int leftSpeed, int rightSpeed) {
-        if (leftSpeed > 0) {
-            digitalWrite(LEFT_A, HIGH);
-            digitalWrite(LEFT_B, LOW);
-        } 
-        else if (leftSpeed < 0) {
-            digitalWrite(LEFT_A, LOW);
-            digitalWrite(LEFT_B, HIGH);
-        }
-        else {
-            digitalWrite(LEFT_A, LOW);
-            digitalWrite(LEFT_B, LOW);
-        }
-
-
-        if (rightSpeed > 0) {
-            digitalWrite(RIGHT_A, HIGH);
-            digitalWrite(RIGHT_B, LOW);
-        } 
-        else if (rightSpeed < 0) {
-            digitalWrite(RIGHT_A, LOW);
-            digitalWrite(RIGHT_B, HIGH);
-        }
-        else {
-            digitalWrite(RIGHT_A, LOW);
-            digitalWrite(RIGHT_B, LOW);
-        }
+    void drive(int leftCommand, int rightCommand) {
+        setMotor(LEFT_A, LEFT_B, leftCommand);
+        setMotor(RIGHT_A, RIGHT_B, rightCommand);
     }
 
     void stop() {
-        digitalWrite(LEFT_A, LOW);
-        digitalWrite(LEFT_B, LOW);
-        digitalWrite(RIGHT_A, LOW);
-        digitalWrite(RIGHT_B, LOW);
+        drive(0, 0);
     }
 }

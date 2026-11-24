@@ -3,6 +3,6 @@
 
 namespace Motors {
     void begin();
-    void drive(int leftSpeed, int rightSpeed);
+    void drive(int leftCommand, int rightCommand);
     void stop();
 }

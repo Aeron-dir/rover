@@ -18,28 +18,59 @@ void loop() {
 
         switch (input) {
             case 'f':
-                Motors::drive(1, 1);
+                Motors::drive(200, 200);
                 movement = true;
                 Serial.println("FORWARD!");
                 break;
             case 'b':
-                Motors::drive(-1, -1);
+                Motors::drive(-200, -200);
                 movement = true;
                 Serial.println("BACKWARD!");
                 break;
             case 'l':
-                Motors::drive(-1, 1);
+                Motors::drive(-200, 200);
                 movement = true;
                 Serial.println("LEFT!");
                 break;
             case 'r':
-                Motors::drive(1, -1);
+                Motors::drive(200, -200);
                 movement = true;
                 Serial.println("RIGHT!");
                 break;
             case 's':
                 Motors::stop();
                 Serial.println("STOP!");
+                break;
+            
+            case '1':
+                Motors::drive(100, 100);
+                movement = true;
+                Serial.println("TEST1! - Low forward output");
+                break;
+            case '2':
+                Motors::drive(180, 180);
+                movement = true;
+                Serial.println("TEST2! - Reduced forward output");
+                break;
+            case '3':
+                Motors::drive(255, 255);
+                movement = true;
+                Serial.println("TEST3! - Maximum forward output");
+                break;
+            case '4':
+                Motors::drive(-180, -180);
+                movement = true;
+                Serial.println("TEST4! - Reverse");
+                break;
+            case '5':
+                Motors::drive(100, 200);
+                movement = true;
+                Serial.println("TEST5! - Gradual left turn when driving on the ground");
+                break;
+            case '6':
+                Motors::drive(200, 100);
+                movement = true;
+                Serial.println("TEST6! - Gradual right turn when driving on the ground");
                 break;
             default:
                 Serial.println("Invalid command.");
