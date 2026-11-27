@@ -1,5 +1,10 @@
 #include <Arduino.h>
 #include "motors.h"
+#include <WiFi.h>
+#include <esp_now.h>
+#include <esp_wifi.h>
+
+// MAC Address: 58:2a:bd:d3:02:94
 
 // Standardized duration.
 constexpr unsigned long MOVEMENT_DURATION = 300;
@@ -10,12 +15,45 @@ unsigned long startTime;
 // Persitent movement state.
 bool movement = false;
 
+// WiFi channel declaration.
+constexpr int WIFI_CHANNEL = 1;
+
+
 void setup() {
     Serial.begin(115200);
 
     Motors::begin();
 
     Serial.println("Rover initialized!");
+
+    WiFi.mode(WIFI_STA);
+
+    esp_err_t status = esp_wifi_set_channel(
+        WIFI_CHANNEL, WIFI_SECOND_CHAN_NONE
+    );
+
+    if (status != ESP_OK) {
+        Serial.println("Channel configuration failed!");
+        return;
+    }
+
+    status = esp_now_init();
+
+    if (status != ESP_OK) {
+        Serial.println("ESP-NOW initialization failed!");
+        return;
+    }
+
+
+    // MAC Address
+    uint8_t mac[6];
+
+    if (esp_wifi_get_mac(WIFI_IF_STA, mac) == ESP_OK) {
+        Serial.printf("MAC: " MACSTR "\n", MAC2STR(mac));
+    }
+    else {
+        Serial.println("MAC address retrieval failed!"); 
+    }
 }
 
 void loop() {
