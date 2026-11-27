@@ -12,7 +12,7 @@ uint8_t roverAddress[6] = {
     0x58, 0x2A, 0xBD, 0xD3, 0x02, 0x94
 };
 
-// I know we haven't established callback from the reciever to verity true connection.
+// I know we haven't established callback from the reciever to verity true connection. But I believe this is an appropriate variable name for future use.
 bool connectionReady = false;
 
 
@@ -96,9 +96,5 @@ void loop() {
                 break;
         }
     }
-    // Transmit the byte to the rover.
 
-    // Check the transmission return status.
-
-    // Print an appropriate status message.
 }

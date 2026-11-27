@@ -3,6 +3,9 @@
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#include <string.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
 
 // MAC Address: 58:2a:bd:d3:02:94
 
@@ -19,12 +22,43 @@ bool movement = false;
 constexpr int WIFI_CHANNEL = 1;
 
 
+// Controller MAC Address: 70:4B:CA:03:51:24
+// Rover MAC Address: 58:2A:BD:D3:02:94
+uint8_t controllerAddress[6] = {
+    0x70, 0x4B, 0xCA, 0x03, 0x51, 0x24
+};
+
+QueueHandle_t commandQueue = nullptr;
+
+
+void onReceive(
+    const esp_now_recv_info_t* info,
+    const uint8_t* data,
+    int len
+) {
+    Serial.println("Incoming packet detected!");
+    if (len != sizeof(uint8_t)) {
+        Serial.println("Error, incorrect message size!");
+        return;
+    }
+
+    if (memcmp(controllerAddress, info->src_addr, sizeof(controllerAddress)) != 0) {
+        Serial.println("Wrong MAC address!");
+        return;
+    }
+    else {
+        Serial.println("Address match!");
+    }
+    
+    uint8_t message = data[0];  
+    xQueueOverwrite(commandQueue, &message);
+}
+
+
 void setup() {
     Serial.begin(115200);
 
     Motors::begin();
-
-    Serial.println("Rover initialized!");
 
     WiFi.mode(WIFI_STA);
 
@@ -54,9 +88,34 @@ void setup() {
     else {
         Serial.println("MAC address retrieval failed!"); 
     }
+
+
+
+    commandQueue = xQueueCreate(1, sizeof(uint8_t));
+
+    if (commandQueue == nullptr) {
+    Serial.println("Queue creation failed!");
+    return;
+    }
+
+    status = esp_now_register_recv_cb(onReceive);
+
+    if (status != ESP_OK) {
+        Serial.println("Recieve registration failed!");
+        return;
+    }
+    Serial.println("Receive callback registered successfully!");
+
 }
 
 void loop() {
+    uint8_t recievedMessage;
+    if (commandQueue != nullptr && xQueueReceive(commandQueue, &recievedMessage, 0) == pdTRUE) {
+        Serial.println(recievedMessage);
+    }
+
+
+
 
     if (Serial.available() > 0) {
         char input = Serial.read();
