@@ -76,25 +76,31 @@ void loop() {
     }
 
 
-    uint8_t msg = 42;
     if (Serial.available() > 0) {
         char input = Serial.read();
-
         switch (input) {
-            case 't':
+            case 'w':
+            case 'a':
+            case 's':
+            case 'd':
+            case 'x': {
+                uint8_t command = static_cast<uint8_t>(input);
                 esp_err_t transmission = esp_now_send(
                     roverAddress,
-                    &msg,
-                    sizeof(msg)
+                    &command,
+                    sizeof(command)
                 );
-                    if (transmission == ESP_OK) {
-                        Serial.println("Transmission requested!");
-                    }
-                    else {
-                        Serial.println("Transmission request failed!");
-                    }
+                if (transmission == ESP_OK) {
+                    Serial.println("Transmission requested!");
+                }
+                else {
+                    Serial.println("Transmission request failed!");
+                }
+                break;
+            }
+            default:
+                Serial.println("Invalid command.");
                 break;
         }
     }
-
 }

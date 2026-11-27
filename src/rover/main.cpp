@@ -36,24 +36,54 @@ void onReceive(
     const uint8_t* data,
     int len
 ) {
-    Serial.println("Incoming packet detected!");
     if (len != sizeof(uint8_t)) {
-        Serial.println("Error, incorrect message size!");
         return;
     }
 
     if (memcmp(controllerAddress, info->src_addr, sizeof(controllerAddress)) != 0) {
-        Serial.println("Wrong MAC address!");
         return;
-    }
-    else {
-        Serial.println("Address match!");
     }
     
     uint8_t message = data[0];  
     xQueueOverwrite(commandQueue, &message);
 }
 
+void processCommand(char command) {
+    switch (command) {
+        case 'w':
+            Motors::drive(180, 180);
+            movement = true;
+            startTime = millis();
+            Serial.println("FORWARD!");
+            break;
+        case 's':
+            Motors::drive(-180, -180);
+            movement = true;
+            startTime = millis();
+            Serial.println("REVERSE!");
+            break;
+        case 'a':
+            Motors::drive(-180, 180);
+            movement = true;
+            startTime = millis();
+            Serial.println("LEFT!");
+            break;
+        case 'd':
+            Motors::drive(180, -180);
+            movement = true;
+            startTime = millis();
+            Serial.println("RIGHT!");
+            break;
+        case 'x':
+            Motors::stop();
+            movement = false;
+            Serial.println("STOP!");
+            break;
+        default:
+            Serial.println("Invalid command.");
+            break;
+    }
+}
 
 void setup() {
     Serial.begin(115200);
@@ -101,7 +131,7 @@ void setup() {
     status = esp_now_register_recv_cb(onReceive);
 
     if (status != ESP_OK) {
-        Serial.println("Recieve registration failed!");
+        Serial.println("Receive registration failed!");
         return;
     }
     Serial.println("Receive callback registered successfully!");
@@ -109,87 +139,16 @@ void setup() {
 }
 
 void loop() {
-    uint8_t recievedMessage;
-    if (commandQueue != nullptr && xQueueReceive(commandQueue, &recievedMessage, 0) == pdTRUE) {
-        Serial.println(recievedMessage);
+    uint8_t receivedCommand;
+    if (commandQueue != nullptr && xQueueReceive(commandQueue, &receivedCommand, 0) == pdTRUE) {
+
+        char command = static_cast<char>(receivedCommand);
+        processCommand(command);
     }
 
-
-
-
     if (Serial.available() > 0) {
-        char input = Serial.read();
-
-        switch (input) {
-            case 'f':
-                Motors::drive(200, 200);
-                movement = true;
-                startTime = millis();
-                Serial.println("FORWARD!");
-                break;
-            case 'b':
-                Motors::drive(-200, -200);
-                movement = true;
-                startTime = millis();
-                Serial.println("BACKWARD!");
-                break;
-            case 'l':
-                Motors::drive(-200, 200);
-                movement = true;
-                startTime = millis();
-                Serial.println("LEFT!");
-                break;
-            case 'r':
-                Motors::drive(200, -200);
-                movement = true;
-                startTime = millis();
-                Serial.println("RIGHT!");
-                break;
-            case 's':
-                Motors::stop();
-                movement = false;
-                Serial.println("STOP!");
-                break;
-            case '1':
-                Motors::drive(100, 100);
-                movement = true;
-                startTime = millis();
-                Serial.println("TEST1! - Low forward output");
-                break;
-            case '2':
-                Motors::drive(180, 180);
-                movement = true;
-                startTime = millis();
-                Serial.println("TEST2! - Reduced forward output");
-                break;
-            case '3':
-                Motors::drive(255, 255);
-                movement = true;
-                startTime = millis();
-                Serial.println("TEST3! - Maximum forward output");
-                break;
-            case '4':
-                Motors::drive(-180, -180);
-                movement = true;
-                startTime = millis();
-                Serial.println("TEST4! - Reverse");
-                break;
-            case '5':
-                Motors::drive(100, 200);
-                movement = true;
-                startTime = millis();
-                Serial.println("TEST5! - Gradual left turn when driving on the ground");
-                break;
-            case '6':
-                Motors::drive(200, 100);
-                movement = true;
-                startTime = millis();
-                Serial.println("TEST6! - Gradual right turn when driving on the ground");
-                break;
-            default:
-                Serial.println("Invalid command.");
-                break;
-        }
+        char command = Serial.read();
+        processCommand(command);
     }
 
     if (movement && millis() - startTime >= MOVEMENT_DURATION) {
