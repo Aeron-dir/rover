@@ -6,6 +6,7 @@
 #include <string.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#include "protocol.h"
 
 // MAC Address: 58:2a:bd:d3:02:94
 
@@ -30,60 +31,110 @@ uint8_t controllerAddress[6] = {
 
 QueueHandle_t commandQueue = nullptr;
 
+bool joystickMode = true;
+bool waitingForNeutral = true;
+
 
 void onReceive(
     const esp_now_recv_info_t* info,
     const uint8_t* data,
     int len
 ) {
-    if (len != sizeof(uint8_t)) {
+
+    if (len != sizeof(MotorCommands)) {
         return;
     }
 
     if (memcmp(controllerAddress, info->src_addr, sizeof(controllerAddress)) != 0) {
         return;
     }
-    
-    uint8_t message = data[0];  
-    xQueueOverwrite(commandQueue, &message);
+
+    MotorCommands motorCommands{};
+
+    memcpy(&motorCommands, data, sizeof(motorCommands));
+
+    xQueueOverwrite(commandQueue, &motorCommands);
 }
 
 void processCommand(char command) {
     switch (command) {
         case 'w':
-            Motors::drive(180, 180);
+            Motors::drive(200, 200);
             movement = true;
             startTime = millis();
             Serial.println("FORWARD!");
             break;
         case 's':
-            Motors::drive(-180, -180);
+            Motors::drive(-200, -200);
             movement = true;
             startTime = millis();
             Serial.println("REVERSE!");
             break;
         case 'a':
-            Motors::drive(-180, 180);
+            Motors::drive(-200, 200);
             movement = true;
             startTime = millis();
             Serial.println("LEFT!");
             break;
         case 'd':
-            Motors::drive(180, -180);
+            Motors::drive(200, -200);
             movement = true;
             startTime = millis();
             Serial.println("RIGHT!");
             break;
         case 'x':
+            if (joystickMode) {
+                    joystickMode = false;
+                    Serial.println("Switched to Local Controls!");
+            }
             Motors::stop();
             movement = false;
+            waitingForNeutral = true;
             Serial.println("STOP!");
+            break;
+        case 'j':
+            Motors::stop();
+            movement = false;
+            joystickMode = true;
+            waitingForNeutral = true;
+            Serial.println("Switched to Joystick Controls!");
             break;
         default:
             Serial.println("Invalid command.");
             break;
     }
 }
+
+
+
+void processMotorCommands(MotorCommands command) {
+    bool rangeValidationLeft = command.left >= -255 && command.left <= 255;
+    bool rangeValidationRight = command.right >= -255 && command.right <= 255;
+
+    if (!rangeValidationLeft || !rangeValidationRight) {
+        Serial.println("INVALID MOTOR RANGE!");
+        return;
+    }
+
+    if (waitingForNeutral) {
+        if (command.left == 0 && command.right == 0) {
+            waitingForNeutral = false;
+            
+        }
+        return;
+    }
+
+    Motors::drive(command.left, command.right);
+    if (command.left == 0 && command.right == 0)
+    {
+        movement = false;
+    }
+    else {
+        movement = true;
+        startTime = millis();
+    }
+}
+
 
 void setup() {
     Serial.begin(115200);
@@ -121,7 +172,7 @@ void setup() {
 
 
 
-    commandQueue = xQueueCreate(1, sizeof(uint8_t));
+    commandQueue = xQueueCreate(1, sizeof(MotorCommands));
 
     if (commandQueue == nullptr) {
     Serial.println("Queue creation failed!");
@@ -139,20 +190,26 @@ void setup() {
 }
 
 void loop() {
-    uint8_t receivedCommand;
-    if (commandQueue != nullptr && xQueueReceive(commandQueue, &receivedCommand, 0) == pdTRUE) {
-
-        char command = static_cast<char>(receivedCommand);
-        processCommand(command);
-    }
-
     if (Serial.available() > 0) {
         char command = Serial.read();
-        processCommand(command);
+        if (!joystickMode || command == 'x' || command == 'j') {
+            processCommand(command);
+        }
     }
 
     if (movement && millis() - startTime >= MOVEMENT_DURATION) {
         Motors::stop();
         movement = false;
+        if (joystickMode) {
+            waitingForNeutral = true;
+        }
+    }
+
+    MotorCommands command{};
+    if (commandQueue != nullptr && xQueueReceive(commandQueue, &command, 0) == pdTRUE) {
+        if (joystickMode) {
+            processMotorCommands(command);
+            Serial.printf("RECEIVED COMMANDS - LEFT: %d | RIGHT: %d\n", command.left, command.right);
+        }
     }
 }

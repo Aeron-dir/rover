@@ -3,6 +3,7 @@
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include <string.h>
+#include "protocol.h"
 
 constexpr int WIFI_CHANNEL = 1;
 
@@ -12,8 +13,65 @@ uint8_t roverAddress[6] = {
     0x58, 0x2A, 0xBD, 0xD3, 0x02, 0x94
 };
 
-// I know we haven't established callback from the reciever to verity true connection. But I believe this is an appropriate variable name for future use.
 bool connectionReady = false;
+
+// Joystick pin declaration.
+constexpr int JOYSTICK_X = 32;
+constexpr int JOYSTICK_Y = 33;
+
+constexpr unsigned long READ_INTERVAL = 100;
+
+unsigned long lastReadTime = 0;
+
+
+// Joystick calibration.
+constexpr int ADC_MIN = 0;
+constexpr int ADC_MAX = 4095;
+
+constexpr int X_CENTER = 1725;
+constexpr int Y_CENTER = 1635;
+
+constexpr int DEADZONE = 100;
+
+constexpr int OUTPUT_MIN = -255;
+constexpr int OUTPUT_MAX = 255;
+
+
+int normalizeAxis(int rawValue, int center) {
+
+    int upperBound = center + DEADZONE;
+    int lowerBound = center - DEADZONE;
+
+    int difference = rawValue - center;
+
+    if (abs(difference) <= DEADZONE) {
+        // DO nothing.
+        return 0;
+    }
+    else if (difference > 0) {
+        return constrain(map(rawValue, upperBound, ADC_MAX, 0, OUTPUT_MAX), 0, OUTPUT_MAX);
+    }
+    else {
+        return constrain(map(rawValue, ADC_MIN, lowerBound, OUTPUT_MIN, 0), OUTPUT_MIN, 0);
+    }
+}
+
+MotorCommands calculateMotorCommands(int throttle, int steering) {
+    MotorCommands result{};
+
+    result.left = throttle + steering;
+    result.right = throttle - steering;
+
+    int magnitude = max(abs(result.left), abs(result.right));
+
+    if (magnitude > OUTPUT_MAX)
+    {
+        result.left = result.left * OUTPUT_MAX / magnitude;
+        result.right = result.right * OUTPUT_MAX / magnitude;
+    }
+
+    return result;
+}
 
 
 
@@ -66,6 +124,9 @@ void setup() {
 
     }
 
+    pinMode(JOYSTICK_X, INPUT);
+    pinMode(JOYSTICK_Y, INPUT);
+
     Serial.println("Controller initialized!");
 
 }
@@ -75,8 +136,28 @@ void loop() {
         return;
     }
 
+    if (millis() - lastReadTime >= READ_INTERVAL) {
+        lastReadTime = millis();
 
-    if (Serial.available() > 0) {
+        int rawX = analogRead(JOYSTICK_X);
+        int rawY = analogRead(JOYSTICK_Y);
+
+        int normX = normalizeAxis(rawX, X_CENTER);
+        int normY = normalizeAxis(rawY, Y_CENTER);
+
+        MotorCommands motorCommands = calculateMotorCommands(normY, normX);
+
+        Serial.printf("JOYSTICK - RAW X: %d | RAW Y: %d | NORM X: %d | NORM Y: %d | LEFT: %d | RIGHT: %d\n", rawX, rawY, normX, normY, motorCommands.left, motorCommands.right);
+
+        const uint8_t* command = reinterpret_cast<const uint8_t*>(&motorCommands);
+        esp_err_t transmission = esp_now_send(roverAddress, command, sizeof(motorCommands));
+        if (transmission != ESP_OK) {
+            Serial.println("Transmission request failed!");
+        }
+    }
+
+    // WASD-block
+    /* if (Serial.available() > 0) {
         char input = Serial.read();
         switch (input) {
             case 'w':
@@ -103,4 +184,5 @@ void loop() {
                 break;
         }
     }
+    */
 }
