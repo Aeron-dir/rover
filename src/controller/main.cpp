@@ -23,15 +23,14 @@ constexpr unsigned long READ_INTERVAL = 100;
 
 unsigned long lastReadTime = 0;
 
-
 // Joystick calibration.
 constexpr int ADC_MIN = 0;
 constexpr int ADC_MAX = 4095;
 
-constexpr int X_CENTER = 1725;
-constexpr int Y_CENTER = 1635;
+constexpr int X_CENTER = 1820;
+constexpr int Y_CENTER = 1725;
 
-constexpr int DEADZONE = 100;
+constexpr int DEADZONE = 250;
 
 constexpr int OUTPUT_MIN = -255;
 constexpr int OUTPUT_MAX = 255;
@@ -49,7 +48,7 @@ int normalizeAxis(int rawValue, int center) {
         return 0;
     }
     else if (difference > 0) {
-        return constrain(map(rawValue, upperBound, ADC_MAX, 0, OUTPUT_MAX), 0, OUTPUT_MAX);
+        return constrain(map(rawValue, upperBound, ADC_MAX, 0 , OUTPUT_MAX), 0, OUTPUT_MAX);
     }
     else {
         return constrain(map(rawValue, ADC_MIN, lowerBound, OUTPUT_MIN, 0), OUTPUT_MIN, 0);
@@ -105,6 +104,8 @@ void setup() {
     else {
         Serial.println("MAC address retrieval failed!"); 
     }
+
+
 
     esp_now_peer_info_t rover{};
     
