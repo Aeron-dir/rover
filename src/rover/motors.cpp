@@ -1,62 +1,25 @@
+
 #include <Arduino.h>
 #include "motors.h"
 
-// Rear motors TB6612FNG
+// Rear motors - DRV8833
 constexpr int REAR_LEFT_A = 32;
 constexpr int REAR_LEFT_B = 33;
-constexpr int REAR_LEFT_PWM = 25;
 
 constexpr int REAR_RIGHT_A = 27;
 constexpr int REAR_RIGHT_B = 26;
-constexpr int REAR_RIGHT_PWM = 14;
 
-constexpr int STBY = 23;
-
-// Front motors L9110H
-constexpr int FRONT_LEFT_A = 16;
-constexpr int FRONT_LEFT_B = 17;
-
-constexpr int FRONT_RIGHT_A = 18;
-constexpr int FRONT_RIGHT_B = 19;
+// DRV8833 enable pin (EEP)
+constexpr int SLEEP = 23;
 
 
 namespace {
 
-    // TB6612FNG
-    void setRearMotor(
-        int pinA,
-        int pinB,
-        int pwmPin,
-        int command
-    ) {
-        int speed = abs(constrain(command, -255, 255));
+    // DRV8833 motor control
+    void setMotor(int pinA, int pinB, int command) {
 
-        analogWrite(pwmPin, 0);
-
-        if (command > 0) {
-            digitalWrite(pinA, HIGH);
-            digitalWrite(pinB, LOW);
-        }
-        else if (command < 0) {
-            digitalWrite(pinA, LOW);
-            digitalWrite(pinB, HIGH);
-        }
-        else {
-            digitalWrite(pinA, LOW);
-            digitalWrite(pinB, LOW);
-        }
-
-        analogWrite(pwmPin, speed);
-    }
-
-
-    // L9110H
-    void setFrontMotor(
-        int pinA,
-        int pinB,
-        int command
-    ) {
-        int speed = abs(constrain(command, -255, 255));
+        command = constrain(command, -255, 255);
+        int speed = abs(command);
 
         if (command > 0) {
             analogWrite(pinB, 0);
@@ -78,54 +41,37 @@ namespace Motors {
 
     void begin() {
 
-        pinMode(STBY, OUTPUT);
-        digitalWrite(STBY, LOW);
+        // Disable driver during initialization
+        pinMode(SLEEP, OUTPUT);
+        digitalWrite(SLEEP, LOW);
 
+        // Rear left motor
         pinMode(REAR_LEFT_A, OUTPUT);
         pinMode(REAR_LEFT_B, OUTPUT);
-        pinMode(REAR_LEFT_PWM, OUTPUT);
 
+        // Rear right motor
         pinMode(REAR_RIGHT_A, OUTPUT);
         pinMode(REAR_RIGHT_B, OUTPUT);
-        pinMode(REAR_RIGHT_PWM, OUTPUT);
-
-        pinMode(FRONT_LEFT_A, OUTPUT);
-        pinMode(FRONT_LEFT_B, OUTPUT);
-
-        pinMode(FRONT_RIGHT_A, OUTPUT);
-        pinMode(FRONT_RIGHT_B, OUTPUT);
 
         stop();
 
-        digitalWrite(STBY, HIGH);
+        // Enable DRV8833
+        digitalWrite(SLEEP, HIGH);
+        delay(2);
     }
 
 
     void drive(int leftCommand, int rightCommand) {
 
-        setRearMotor(
+        setMotor(
             REAR_LEFT_A,
             REAR_LEFT_B,
-            REAR_LEFT_PWM,
             leftCommand
         );
 
-        setRearMotor(
+        setMotor(
             REAR_RIGHT_A,
             REAR_RIGHT_B,
-            REAR_RIGHT_PWM,
-            rightCommand
-        );
-
-        setFrontMotor(
-            FRONT_LEFT_A,
-            FRONT_LEFT_B,
-            leftCommand
-        );
-
-        setFrontMotor(
-            FRONT_RIGHT_A,
-            FRONT_RIGHT_B,
             rightCommand
         );
     }

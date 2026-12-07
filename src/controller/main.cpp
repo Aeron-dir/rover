@@ -27,10 +27,10 @@ unsigned long lastReadTime = 0;
 constexpr int ADC_MIN = 0;
 constexpr int ADC_MAX = 4095;
 
-constexpr int X_CENTER = 1820;
-constexpr int Y_CENTER = 1725;
+constexpr int X_CENTER = 1725;
+constexpr int Y_CENTER = 1635;
 
-constexpr int DEADZONE = 250;
+constexpr int DEADZONE = 50;
 
 constexpr int OUTPUT_MIN = -255;
 constexpr int OUTPUT_MAX = 255;
