@@ -6,4 +6,34 @@ struct MotorCommands {
     int16_t right;
 };
 
-static_assert(sizeof(MotorCommands) == 4);
+struct ArmCommands {
+    int16_t arm;
+    int16_t claw;
+};
+
+enum class ControlMode : uint8_t {
+    Drive = 0,
+    Arm = 1
+};
+
+struct RoverCommands {
+    MotorCommands motors;
+    ArmCommands arm;
+    ControlMode mode;
+    uint8_t ready;
+};
+
+static_assert(
+    sizeof(MotorCommands) == 4,
+    "Unexpected MotorCommands size"
+);
+
+static_assert(
+    sizeof(ArmCommands) == 4,
+    "Unexpected ArmCommands size"
+);
+
+static_assert(
+    sizeof(RoverCommands) == 10,
+    "Unexpected RoverCommands size"
+);
