@@ -29,8 +29,8 @@ bool waitingForNeutral = true;
 // Original joystick calibration.
 constexpr int ADC_MIN = 0;
 constexpr int ADC_MAX = 4095;
-constexpr int X_CENTER = 1725;
-constexpr int Y_CENTER = 1635;
+constexpr int X_CENTER = 1858;
+constexpr int Y_CENTER = 1848;
 constexpr int DEADZONE = 50;
 constexpr int OUTPUT_MIN = -255;
 constexpr int OUTPUT_MAX = 255;
@@ -54,15 +54,23 @@ int normalizeAxis(int rawValue, int center) {
 }
 
 MotorCommands calculateMotorCommands(int throttle, int steering) {
-    MotorCommands result{};
-    result.left = throttle + steering;
-    result.right = throttle - steering;
 
-    int magnitude = max(abs(result.left), abs(result.right));
-    if (magnitude > OUTPUT_MAX) {
-        result.left = result.left * OUTPUT_MAX / magnitude;
-        result.right = result.right * OUTPUT_MAX / magnitude;
+    MotorCommands result{};
+
+    int left = throttle + steering;
+    int right = throttle - steering;
+
+    int inputMagnitude = max(abs(throttle), abs(steering));
+
+    int outputMagnitude = max(abs(left), abs(right));
+
+    if (outputMagnitude == 0) {
+        return result;
     }
+
+    result.left = left * inputMagnitude / outputMagnitude;
+    result.right = right * inputMagnitude / outputMagnitude;
+
     return result;
 }
 

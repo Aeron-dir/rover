@@ -12,32 +12,55 @@ constexpr int REAR_RIGHT_B = 26;
 // DRV8833 enable pin (EEP)
 constexpr int SLEEP = 23;
 
+// Motor response configuration.
+constexpr int MIN_PWM = 90;
+constexpr float RESPONSE_CURVE = 0.5f;
 
 namespace {
+
+    int calculatePWM(int command) {
+
+    int magnitude = abs(constrain(command, -255, 255));
+
+    if (magnitude == 0) {
+        return 0;
+    }
+
+    float normalized = magnitude / 255.0f;
+
+    float curved =
+        (1.0f - RESPONSE_CURVE) * normalized +
+        RESPONSE_CURVE * normalized * normalized;
+
+    return MIN_PWM +
+        static_cast<int>((255 - MIN_PWM) * curved);
+    }
 
     // DRV8833 motor control
     void setMotor(int pinA, int pinB, int command) {
 
-        command = constrain(command, -255, 255);
-        int speed = abs(command);
+    command = constrain(command, -255, 255);
 
-        if (command > 0) {
-            analogWrite(pinB, 0);
-            analogWrite(pinA, speed);
-        }
-        else if (command < 0) {
-            analogWrite(pinA, 0);
-            analogWrite(pinB, speed);
-        }
-        else {
-            analogWrite(pinA, 0);
-            analogWrite(pinB, 0);
-        }
+    int speed = calculatePWM(command);
+
+    if (command > 0) {
+        analogWrite(pinB, 0);
+        analogWrite(pinA, speed);
+    }
+    else if (command < 0) {
+        analogWrite(pinA, 0);
+        analogWrite(pinB, speed);
+    }
+    else {
+        analogWrite(pinA, 0);
+        analogWrite(pinB, 0);
+    }
     }
 }
 
 
 namespace Motors {
+    bool reversing = false;
 
     void begin() {
 
@@ -62,6 +85,8 @@ namespace Motors {
 
 
     void drive(int leftCommand, int rightCommand) {
+
+        reversing = (leftCommand < 0 && rightCommand > 0);
 
         setMotor(
             REAR_LEFT_A,

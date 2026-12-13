@@ -9,6 +9,7 @@
 #include <freertos/queue.h>
 #include "protocol.h"
 
+constexpr int BUZZER_PIN = 16;
 constexpr int WIFI_CHANNEL = 1;
 constexpr unsigned long MOVEMENT_DURATION = 300;
 constexpr unsigned long LINK_TIMEOUT = 300;
@@ -239,6 +240,9 @@ void processCommand(char command) {
 
 void setup() {
     Serial.begin(115200);
+    pinMode(BUZZER_PIN, OUTPUT);
+    digitalWrite(BUZZER_PIN, LOW);
+
     Motors::begin();
     armReady = Arm::begin();
     Serial.println(armReady ? "Arm initialized (outputs disabled)" : "Arm initialization failed; driving only");
@@ -272,6 +276,14 @@ void setup() {
     Serial.println("Rover initialized! Waiting for neutral joystick");
 }
 
+void immaBuzz() {
+    digitalWrite(BUZZER_PIN, HIGH);
+}
+
+void immaStop() {
+    digitalWrite(BUZZER_PIN, LOW);
+}
+
 void loop() {
     if (Serial.available() > 0) {
         char command = Serial.read();
@@ -298,6 +310,12 @@ void loop() {
         if (joystickMode) {
             processRoverCommands(received);
         }
+    }
+
+    if (Motors::reversing) {
+    immaBuzz();
+    } else {
+        immaStop();
     }
 
     if (armReady) {
