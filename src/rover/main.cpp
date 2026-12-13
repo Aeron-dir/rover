@@ -1,15 +1,32 @@
 #include <Arduino.h>
 #include "motors.h"
 #include "arm.h"
+#include "sensors.h"
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include <string.h>
+#include <math.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include "protocol.h"
 
 constexpr int BUZZER_PIN = 16;
+constexpr unsigned long BUZZ_ON = 100;
+constexpr unsigned long BUZZ_OFF = 400;
+
+// Autonomous driving: tune on the real track before increasing speed.
+constexpr int AUTO_SPEED = 100;
+constexpr int AUTO_SLOW_SPEED = 55;
+constexpr int AUTO_MAX_STEER = 65;
+constexpr int AUTO_MAX_COMMAND = 150;
+constexpr float AUTO_GAIN = 2.5f;
+constexpr float AUTO_DEADBAND = 3.0f; // cm
+constexpr float STOP_DISTANCE = 18.0f; // measured along beam, not body clearance
+constexpr float SLOW_DISTANCE = 35.0f;
+// Verify with wheels lifted; preserve the existing motor wiring convention.
+constexpr int LEFT_FORWARD_SIGN = 1;
+constexpr int RIGHT_FORWARD_SIGN = 1;
 constexpr int WIFI_CHANNEL = 1;
 constexpr unsigned long MOVEMENT_DURATION = 300;
 constexpr unsigned long LINK_TIMEOUT = 300;
@@ -35,6 +52,10 @@ bool linkActive = false;
 // Require a neutral driving packet after each rover reboot before remote arm enable.
 bool driveModeSeen = false;
 unsigned long lastPacketTime = 0;
+bool autoActive = false;
+bool autoBlocked = false; // fault latch: leave AUTO before restarting
+bool autoNeedsUpdate = false;
+uint32_t lastAutoPair = 0;
 
 bool movement = false;  // Local keyboard drivetrain movement only.
 unsigned long startTime = 0;
@@ -55,6 +76,7 @@ void onReceive(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
 }
 
 void stopAll() {
+    autoActive = false;
     Motors::stop();
     movement = false;
     if (armReady) {
@@ -67,7 +89,8 @@ bool validRange(int value) {
 }
 
 bool validCommands(const RoverCommands& command) {
-    if (command.mode != ControlMode::Drive && command.mode != ControlMode::Arm) {
+    if (command.mode != ControlMode::Drive && command.mode != ControlMode::Arm &&
+        command.mode != ControlMode::Auto) {
         return false;
     }
     if (command.ready > 1 || !validRange(command.motors.left) ||
@@ -78,7 +101,7 @@ bool validCommands(const RoverCommands& command) {
 
     bool motorsNeutral = command.motors.left == 0 && command.motors.right == 0;
     bool armNeutral = command.arm.arm == 0 && command.arm.claw == 0;
-    if (!command.ready) {
+    if (!command.ready || command.mode == ControlMode::Auto) {
         return motorsNeutral && armNeutral;
     }
     // Reject commands that attempt to operate both subsystems at once.
@@ -88,6 +111,61 @@ bool validCommands(const RoverCommands& command) {
 bool isNeutral(const RoverCommands& command) {
     return command.motors.left == 0 && command.motors.right == 0 &&
         command.arm.arm == 0 && command.arm.claw == 0;
+}
+
+const char* modeName(ControlMode mode) {
+    switch (mode) {
+        case ControlMode::Drive: return "DRIVE";
+        case ControlMode::Arm: return "ARM";
+        case ControlMode::Auto: return "AUTO";
+    }
+    return "UNKNOWN";
+}
+
+void abortAuto(const char* reason) {
+    stopAll();
+    autoBlocked = true;
+    waitingForNeutral = true;
+    Serial.printf("AUTO STOP: %s. Toggle AUTO off/on to retry.\n", reason);
+}
+
+void updateAutonomous() {
+    if (!autoActive) return;
+    if (!linkActive || millis() - lastPacketTime >= LINK_TIMEOUT) {
+        abortAuto("wireless timeout");
+        return;
+    }
+    Sensors::Distances d = Sensors::getDistances();
+    // Check each new reading immediately, even between completed pairs.
+    if (!Sensors::fresh(d.left) || !Sensors::fresh(d.right)) {
+        abortAuto("missing/stale ultrasonic echo");
+        return;
+    }
+    if (d.left.cm <= STOP_DISTANCE || d.right.cm <= STOP_DISTANCE) {
+        abortAuto("wall too close");
+        return;
+    }
+    if (!autoNeedsUpdate && d.pairNumber == lastAutoPair) return;
+    autoNeedsUpdate = false;
+    lastAutoPair = d.pairNumber;
+
+    float nearest = min(d.left.cm, d.right.cm);
+    int base = nearest < SLOW_DISTANCE ? AUTO_SLOW_SPEED : AUTO_SPEED;
+    float error = d.right.cm - d.left.cm;
+    int correction = 0;
+    if (fabsf(error) > AUTO_DEADBAND) {
+        // Remove the deadband from the correction to avoid a sudden jump.
+        float adjusted = error > 0 ? error - AUTO_DEADBAND : error + AUTO_DEADBAND;
+        correction = constrain(static_cast<int>(AUTO_GAIN * adjusted),
+                               -AUTO_MAX_STEER, AUTO_MAX_STEER);
+    }
+    // Left wall closer => positive correction => turn right.
+    // Never reverse in autonomous mode.
+    int left = constrain(base + correction, 0, AUTO_MAX_COMMAND);
+    int right = constrain(base - correction, 0, AUTO_MAX_COMMAND);
+    Motors::drive(LEFT_FORWARD_SIGN * left, RIGHT_FORWARD_SIGN * right);
+    Serial.printf("AUTO | L:%.1f cm R:%.1f cm | motors %d %d\n",
+                  d.left.cm, d.right.cm, left, right);
 }
 
 // Convert a normalized joystick value to a signed position increment.
@@ -112,6 +190,7 @@ void processArmCommands(const ArmCommands& command) {
 void processRoverCommands(const ReceivedCommand& received) {
     const RoverCommands& command = received.commands;
     if (millis() - received.receivedAt >= LINK_TIMEOUT || !validCommands(command)) {
+        if (controlMode == ControlMode::Auto) autoBlocked = true;
         stopAll();
         waitingForNeutral = true;
         linkActive = false;
@@ -121,18 +200,20 @@ void processRoverCommands(const ReceivedCommand& received) {
 
     lastPacketTime = received.receivedAt;
     linkActive = true;
+    if (command.mode != ControlMode::Auto) autoBlocked = false;
 
     if (command.mode != controlMode) {
         stopAll();
         controlMode = command.mode;
         waitingForNeutral = true;
-        Serial.println(controlMode == ControlMode::Drive ? "DRIVING MODE" : "ARM MODE");
+        Serial.printf("%s MODE\n", modeName(controlMode));
         if (controlMode == ControlMode::Arm && !driveModeSeen) {
             Serial.println("Select driving mode and center joystick first");
         }
     }
 
     if (!command.ready) {
+        if (autoActive) autoBlocked = true;
         stopAll();
         waitingForNeutral = true;
         return;
@@ -147,8 +228,15 @@ void processRoverCommands(const ReceivedCommand& received) {
                     return;
                 }
                 Arm::enable();
-            } else {
+            } else if (controlMode == ControlMode::Drive) {
                 driveModeSeen = true;
+            } else {
+                // No autonomous movement after reboot or a fault without an
+                // explicit mode change and a previously accepted neutral DRIVE.
+                if (autoBlocked || !driveModeSeen) return;
+                autoActive = true;
+                autoNeedsUpdate = true;
+                Serial.println("AUTO enabled");
             }
             waitingForNeutral = false;
             Serial.println("Controls ready");
@@ -158,12 +246,15 @@ void processRoverCommands(const ReceivedCommand& received) {
 
     if (controlMode == ControlMode::Drive) {
         Motors::drive(command.motors.left, command.motors.right);
-    } else {
+    } else if (controlMode == ControlMode::Arm) {
         processArmCommands(command.arm);
+    } else {
+        // Autonomous motor commands are generated by updateAutonomous().
+        return;
     }
 
     Serial.printf("%s | L:%d R:%d | ARM:%d CLAW:%d\n",
-        controlMode == ControlMode::Drive ? "DRIVE" : "ARM",
+        modeName(controlMode),
         command.motors.left, command.motors.right,
         command.arm.arm, command.arm.claw);
 }
@@ -195,6 +286,7 @@ void processCommand(char command) {
             Serial.println("RIGHT!");
             break;
         case 'x':
+            autoBlocked = true;
             stopAll();
             joystickMode = false;
             waitingForNeutral = true;
@@ -202,6 +294,7 @@ void processCommand(char command) {
             Serial.println("STOP! Local controls enabled");
             break;
         case 'j':
+            autoBlocked = true;
             stopAll();
             joystickMode = true;
             waitingForNeutral = true;
@@ -229,6 +322,13 @@ void processCommand(char command) {
         case 'u': // 'j' is already reserved for switching to joystick mode.
             if (armReady) Arm::moveClaw(-LOCAL_ARM_STEP);
             break;
+        case 'v': {
+            Sensors::Distances d = Sensors::getDistances();
+            Serial.printf("SENSORS L:%.1f cm (%s) R:%.1f cm (%s)\n",
+                d.left.cm, Sensors::fresh(d.left) ? "OK" : "INVALID",
+                d.right.cm, Sensors::fresh(d.right) ? "OK" : "INVALID");
+            break;
+        }
         case '\r':
         case '\n':
             break;
@@ -244,6 +344,7 @@ void setup() {
     digitalWrite(BUZZER_PIN, LOW);
 
     Motors::begin();
+    Sensors::begin();
     armReady = Arm::begin();
     Serial.println(armReady ? "Arm initialized (outputs disabled)" : "Arm initialization failed; driving only");
 
@@ -276,24 +377,42 @@ void setup() {
     Serial.println("Rover initialized! Waiting for neutral joystick");
 }
 
-void immaBuzz() {
-    digitalWrite(BUZZER_PIN, HIGH);
-}
-
-void immaStop() {
-    digitalWrite(BUZZER_PIN, LOW);
+void updateBuzzer() {
+    static bool wasReversing = false;
+    static bool sounding = false;
+    static unsigned long changedAt = 0;
+    unsigned long now = millis();
+    if (!Motors::reversing) {
+        if (sounding) digitalWrite(BUZZER_PIN, LOW);
+        sounding = false;
+        wasReversing = false;
+        return;
+    }
+    if (!wasReversing) {
+        wasReversing = true;
+        sounding = true;
+        changedAt = now;
+        digitalWrite(BUZZER_PIN, HIGH);
+        return;
+    }
+    if (now - changedAt >= (sounding ? BUZZ_ON : BUZZ_OFF)) {
+        sounding = !sounding;
+        changedAt = now;
+        digitalWrite(BUZZER_PIN, sounding ? HIGH : LOW);
+    }
 }
 
 void loop() {
     if (Serial.available() > 0) {
         char command = Serial.read();
-        if (!joystickMode || command == 'x' || command == 'j') {
+        if (!joystickMode || command == 'x' || command == 'j' || command == 'v') {
             processCommand(command);
         }
     }
 
     // Independent watchdog, including when the drivetrain is stationary.
     if (joystickMode && linkActive && millis() - lastPacketTime >= LINK_TIMEOUT) {
+        if (controlMode == ControlMode::Auto) autoBlocked = true;
         stopAll();
         waitingForNeutral = true;
         linkActive = false;
@@ -312,11 +431,9 @@ void loop() {
         }
     }
 
-    if (Motors::reversing) {
-    immaBuzz();
-    } else {
-        immaStop();
-    }
+    Sensors::update();
+    updateAutonomous();
+    updateBuzzer();
 
     if (armReady) {
         Arm::update();

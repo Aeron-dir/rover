@@ -15,6 +15,7 @@ bool connectionReady = false;
 constexpr int JOYSTICK_X = 32;
 constexpr int JOYSTICK_Y = 33;
 constexpr int JOYSTICK_BTN = 25;
+constexpr int AUTO_BTN = 26;
 
 constexpr unsigned long READ_INTERVAL = 100;
 constexpr unsigned long DEBOUNCE_INTERVAL = 30;
@@ -23,18 +24,21 @@ unsigned long lastButtonChange = 0;
 
 bool rawButton = HIGH;
 bool stableButton = HIGH;
+bool autoRawButton = HIGH;
+bool autoStableButton = HIGH;
+unsigned long autoLastButtonChange = 0;
 ControlMode controlMode = ControlMode::Drive;
 bool waitingForNeutral = true;
 
 // Original joystick calibration.
 constexpr int ADC_MIN = 0;
 constexpr int ADC_MAX = 4095;
-constexpr int X_CENTER = 1858;
-constexpr int Y_CENTER = 1848;
+constexpr int X_CENTER = 1728;
+constexpr int Y_CENTER = 1725;
 constexpr int DEADZONE = 50;
 constexpr int OUTPUT_MIN = -255;
 constexpr int OUTPUT_MAX = 255;
- 
+
 // Change either sign to -1 if an arm axis is reversed.
 constexpr int ARM_DIRECTION = 1;
 constexpr int CLAW_DIRECTION = 1;
@@ -53,25 +57,32 @@ int normalizeAxis(int rawValue, int center) {
     }
 }
 
+// Steering refinement from the previous drivetrain task.
 MotorCommands calculateMotorCommands(int throttle, int steering) {
-
     MotorCommands result{};
-
     int left = throttle + steering;
     int right = throttle - steering;
-
     int inputMagnitude = max(abs(throttle), abs(steering));
-
     int outputMagnitude = max(abs(left), abs(right));
-
-    if (outputMagnitude == 0) {
-        return result;
-    }
-
+    if (outputMagnitude == 0) return result;
     result.left = left * inputMagnitude / outputMagnitude;
     result.right = right * inputMagnitude / outputMagnitude;
-
     return result;
+}
+
+const char* modeName(ControlMode mode) {
+    switch (mode) {
+        case ControlMode::Drive: return "DRIVE";
+        case ControlMode::Arm: return "ARM";
+        case ControlMode::Auto: return "AUTO";
+    }
+    return "UNKNOWN";
+}
+
+void selectMode(ControlMode mode) {
+    controlMode = mode;
+    waitingForNeutral = true;
+    Serial.printf("%s MODE - center joystick\n", modeName(mode));
 }
 
 // Poll continuously, independently of the 100 ms transmission interval.
@@ -89,11 +100,28 @@ void updateButton() {
 
         // Toggle only on a stable falling edge, not on release.
         if (stableButton == LOW) {
-            controlMode = controlMode == ControlMode::Drive
-                ? ControlMode::Arm : ControlMode::Drive;
-            waitingForNeutral = true;
-            Serial.println(controlMode == ControlMode::Drive
-                ? "DRIVING MODE - center joystick" : "ARM MODE - center joystick");
+            selectMode(controlMode == ControlMode::Drive
+                ? ControlMode::Arm : ControlMode::Drive);
+        }
+    }
+}
+
+// Separate momentary button: toggle DRIVE <-> AUTO.
+// Ignore the button in ARM mode. A joystick click also exits AUTO.
+void updateAutoButton() {
+    bool reading = digitalRead(AUTO_BTN);
+    unsigned long now = millis();
+    if (reading != autoRawButton) {
+        autoRawButton = reading;
+        autoLastButtonChange = now;
+    }
+    if (autoRawButton != autoStableButton &&
+        now - autoLastButtonChange >= DEBOUNCE_INTERVAL) {
+        autoStableButton = autoRawButton;
+        if (autoStableButton == LOW) {
+            if (controlMode == ControlMode::Auto) selectMode(ControlMode::Drive);
+            else if (controlMode == ControlMode::Drive) selectMode(ControlMode::Auto);
+            else Serial.println("Select DRIVE before enabling AUTO");
         }
     }
 }
@@ -105,6 +133,9 @@ void setup() {
     pinMode(JOYSTICK_BTN, INPUT_PULLUP);
     rawButton = stableButton = digitalRead(JOYSTICK_BTN);
     lastButtonChange = millis();
+    pinMode(AUTO_BTN, INPUT_PULLUP);
+    autoRawButton = autoStableButton = digitalRead(AUTO_BTN);
+    autoLastButtonChange = millis();
 
     WiFi.mode(WIFI_STA);
     esp_err_t status = esp_wifi_set_channel(WIFI_CHANNEL, WIFI_SECOND_CHAN_NONE);
@@ -144,6 +175,7 @@ void loop() {
     }
 
     updateButton();
+    updateAutoButton();
     unsigned long now = millis();
     if (now - lastReadTime < READ_INTERVAL) {
         return;
@@ -154,6 +186,13 @@ void loop() {
     int rawY = analogRead(JOYSTICK_Y);
     int normX = normalizeAxis(rawX, X_CENTER);
     int normY = normalizeAxis(rawY, Y_CENTER);
+
+    // Stick deflection is an additional emergency exit from active AUTO.
+    // Require neutral again before any manual driving resumes.
+    if (controlMode == ControlMode::Auto && !waitingForNeutral &&
+        (normX != 0 || normY != 0)) {
+        selectMode(ControlMode::Drive);
+    }
 
     // Always transmit the mode, even while the joystick is not ready.
     RoverCommands commands{};
@@ -167,7 +206,7 @@ void loop() {
     if (commands.ready) {
         if (controlMode == ControlMode::Drive) {
             commands.motors = calculateMotorCommands(normY, normX);
-        } else {
+        } else if (controlMode == ControlMode::Arm) {
             commands.arm.arm = normY * ARM_DIRECTION;
             commands.arm.claw = normX * CLAW_DIRECTION;
         }
@@ -179,7 +218,7 @@ void loop() {
     }
 
     Serial.printf("%s | READY:%d | X:%d Y:%d | L:%d R:%d | ARM:%d CLAW:%d\n",
-        controlMode == ControlMode::Drive ? "DRIVE" : "ARM",
+        modeName(controlMode),
         commands.ready, rawX, rawY,
         commands.motors.left, commands.motors.right,
         commands.arm.arm, commands.arm.claw);

@@ -13,27 +13,17 @@ struct ArmCommands {
 
 enum class ControlMode : uint8_t {
     Drive = 0,
-    Arm = 1
+    Arm = 1,
+    Auto = 2
 };
 
 struct RoverCommands {
     MotorCommands motors;
     ArmCommands arm;
     ControlMode mode;
-    uint8_t ready;
+    uint8_t ready;  // 0 = wait for neutral, 1 = controls active.
 };
 
-static_assert(
-    sizeof(MotorCommands) == 4,
-    "Unexpected MotorCommands size"
-);
-
-static_assert(
-    sizeof(ArmCommands) == 4,
-    "Unexpected ArmCommands size"
-);
-
-static_assert(
-    sizeof(RoverCommands) == 10,
-    "Unexpected RoverCommands size"
-);
+static_assert(sizeof(MotorCommands) == 4, "Unexpected MotorCommands size");
+static_assert(sizeof(ArmCommands) == 4, "Unexpected ArmCommands size");
+static_assert(sizeof(RoverCommands) == 10, "Unexpected RoverCommands size");
